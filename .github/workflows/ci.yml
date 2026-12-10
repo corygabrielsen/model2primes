@@ -1,0 +1,29 @@
+name: "CI: Tests"
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+
+jobs:
+  run-tests:
+    name: Run Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install
+        run: pip install . pytest
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Check CLI
+        run: model2primes --version

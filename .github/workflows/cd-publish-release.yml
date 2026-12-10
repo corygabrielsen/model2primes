@@ -1,0 +1,73 @@
+name: "CD: Publish Release"
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        value: ${{ jobs.publish-release.outputs.version }}
+      sha256:
+        value: ${{ jobs.publish-release.outputs.sha256 }}
+      released:
+        value: ${{ jobs.publish-release.outputs.released }}
+  # Manual recovery; the normal path (cd.yml) gates on tests first.
+  workflow_dispatch: {}
+
+concurrency:
+  group: cd-publish-release
+  cancel-in-progress: false
+
+jobs:
+  publish-release:
+    name: Publish Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      sha256: ${{ steps.tarball.outputs.sha256 }}
+      released: ${{ steps.check.outputs.released }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check version
+        id: check
+        run: scripts/check-version.sh
+
+      - name: Create release
+        id: release
+        if: steps.check.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.check.outputs.tag }}" \
+            --target "${{ github.sha }}" \
+            --title "${{ steps.check.outputs.tag }}" \
+            --generate-notes
+
+      # The formula installs from GitHub's source tarball for the tag.
+      - name: Hash source tarball
+        id: tarball
+        if: steps.release.outcome == 'success'
+        run: |
+          url="https://github.com/${{ github.repository }}/archive/refs/tags/${{ steps.check.outputs.tag }}.tar.gz"
+          for i in 1 2 3 4 5; do
+            if curl -fsSL "$url" -o src.tar.gz; then break; fi
+            sleep $((i * 5))
+          done
+          echo "sha256=$(sha256sum src.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ "${{ steps.check.outcome }}" = "failure" ]; then
+            echo "### Version check failed" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.check.outputs.released }}" != "true" ]; then
+            echo "### ${{ steps.check.outputs.tag }} already exists — skipped" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.tarball.outcome }}" = "success" ]; then
+            echo "### Released ${{ steps.check.outputs.tag }} (sha256 ${{ steps.tarball.outputs.sha256 }})" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Release of ${{ steps.check.outputs.tag }} failed" >> "$GITHUB_STEP_SUMMARY"
+          fi

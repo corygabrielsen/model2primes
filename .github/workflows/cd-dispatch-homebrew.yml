@@ -1,0 +1,51 @@
+name: "CD: Dispatch Homebrew"
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      sha256:
+        type: string
+        required: true
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (e.g. 0.2.0)"
+        required: true
+      sha256:
+        description: "SHA-256 of the v<version> source tarball"
+        required: true
+
+concurrency:
+  group: cd-dispatch-homebrew
+  cancel-in-progress: false
+
+jobs:
+  dispatch-homebrew:
+    name: Dispatch Homebrew
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch formula update
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          gh api repos/corygabrielsen/homebrew-model2primes/dispatches \
+            --method POST \
+            -f event_type=formula-update \
+            -f 'client_payload[version]=${{ inputs.version }}' \
+            -f 'client_payload[sha256]=${{ inputs.sha256 }}'
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ "${{ steps.dispatch.outcome }}" = "success" ]; then
+            echo "### Dispatched homebrew-model2primes update for v${{ inputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Failed to dispatch homebrew-model2primes update for v${{ inputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          fi
