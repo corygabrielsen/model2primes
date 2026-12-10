@@ -13,6 +13,9 @@ ok: 300000 bytes, sha256 aabedb3ed05bfa49…
 
 A scaled-up [illegal prime](#background). Not compression, not encryption.
 
+[Watch the 70-second explainer](https://github.com/corygabrielsen/model2primes-media/releases/latest):
+GPT-2's weights become 8,564,144 primes and come back.
+
 ## Install
 
 ```sh
