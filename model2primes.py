@@ -1,26 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""model2primes: encode arbitrary bytes as prime numbers, and decode them back.
+"""Encode any file as prime numbers; decode them back to the same bytes.
 
-Format reference; README.md has the background, usage, costs and caveats.
+Formats (usage: README.md):
 
-One chunk:  p = (0x01 || chunk) * 2^PAD_BITS + c,  smallest c >= 0 with p prime.
-            The marker keeps leading zero bytes; decoding drops the low PAD_BITS
-            and the marker.
+Chunk prime    p = (0x01 || chunk) * 2**PAD_BITS + c, c >= 0 minimal with p
+               prime. Decode: drop the low PAD_BITS bits, then the marker.
+Carmody prime  p = gzip(data) * 2**PAD_BITS + c. p's bytes gunzip to data.
 
-Carmody:    p = gzip(file) * 2^PAD_BITS + c. gunzip ignores the c bytes as
-            trailing garbage, so p's bytes gunzip back to the file.
+encode output directory:
+    primes.bin  Default. Per prime, in chunk order: byte length (unsigned
+                LEB128), then big-endian bytes.
+    primes.txt  --format hex. One lowercase hex prime per line.
+    root.txt    Decimal Carmody prime of a JSON manifest: format, listing,
+                chunk_size, pad_bits, size, sha256, count, primes_sha256.
 
-encode/decode directory:
-    primes.bin   default (--format bin): each prime as an unsigned LEB128 byte
-                 length, then its big-endian bytes, in chunk order
-    primes.txt   --format hex: one prime per line in lowercase hex
-    root.txt     a Carmody prime of a JSON header: format, listing (bin or hex),
-                 chunk_size, pad_bits, size, sha256, count, primes_sha256
-                 (SHA-256 of the prime list)
-
-Invariants: root.txt exists only after encode finished; it names the prime
-list's format; decode publishes output only if the Digest matches root.
+**Completion.** root.txt exists only after encode finishes.
+**Integrity.** decode keeps its output only if size, sha256, count and
+primes_sha256 match the manifest.
 """
 from __future__ import annotations
 
@@ -41,16 +38,16 @@ from pathlib import Path
 
 import gmpy2
 
-PAD_BITS = 32
-MARKER = b"\x01"
-WINDOW_PER_JOB = 64  # chunks in flight per worker: bounds memory, sets fsync cadence
-POOL_CHUNKSIZE = 16  # tasks per IPC round trip
+PAD_BITS = 32  # low bits searched for a prime
+MARKER = b"\x01"  # chunk prefix; preserves leading zero bytes
+WINDOW_PER_JOB = 64  # chunks per worker per window; encode fsyncs once per window
+POOL_CHUNKSIZE = 16  # chunks per worker message
 
 # --------------------------------------------------------------- search ----
 
 
 def next_prime_in_pad(base: int, pad_bits: int) -> int:
-    """Smallest prime base + c with 0 <= c < 2^pad_bits (base has its low pad_bits clear)."""
+    """Smallest prime in [base, base + 2**pad_bits). RuntimeError if none."""
     p = int(gmpy2.next_prime(base - 1))
     if p - base >> pad_bits:
         raise RuntimeError(f"no prime in a {pad_bits}-bit pad; increase pad_bits")
@@ -58,11 +55,12 @@ def next_prime_in_pad(base: int, pad_bits: int) -> int:
 
 
 def _int_bytes(n: int) -> bytes:
+    """Minimal big-endian bytes of n."""
     return n.to_bytes((n.bit_length() + 7) // 8, "big")
 
 
 def bytes_to_prime(raw: bytes, pad_bits: int) -> int:
-    """Smallest prime whose high bytes are raw, followed by pad_bits of padding."""
+    """Smallest prime with high bytes raw and pad_bits low bits of padding."""
     return next_prime_in_pad(int.from_bytes(raw, "big") << pad_bits, pad_bits)
 
 
@@ -70,10 +68,12 @@ def bytes_to_prime(raw: bytes, pad_bits: int) -> int:
 
 
 def chunk_to_prime(chunk: bytes, pad_bits: int = PAD_BITS) -> int:
+    """Chunk prime of chunk."""
     return bytes_to_prime(MARKER + chunk, pad_bits)
 
 
 def prime_to_chunk(p: int, pad_bits: int = PAD_BITS) -> bytes:
+    """Inverse of chunk_to_prime. ValueError if the marker is missing."""
     raw = _int_bytes(p >> pad_bits)
     if not raw.startswith(MARKER):
         raise ValueError("not a model2primes chunk prime (missing marker)")
@@ -84,11 +84,13 @@ def prime_to_chunk(p: int, pad_bits: int = PAD_BITS) -> bytes:
 
 
 def carmody_encode(data: bytes) -> int:
+    """Carmody prime of data."""
     return bytes_to_prime(gzip.compress(data, compresslevel=9, mtime=0), PAD_BITS)
 
 
 def carmody_decode(p: int) -> bytes:
-    d = zlib.decompressobj(wbits=31)  # gzip, one member; trailing garbage left in unused_data
+    """Inverse of carmody_encode."""
+    d = zlib.decompressobj(wbits=31)  # gzip; trailing padding stays in unused_data
     out = d.decompress(_int_bytes(p))
     if not d.eof:
         raise ValueError("gzip stream truncated")
@@ -96,30 +98,34 @@ def carmody_decode(p: int) -> bytes:
 
 
 def write_prime(path: Path, p: int) -> int:
-    """Write p in decimal; returns its digit count."""
+    """Write p in decimal; return its digit count."""
     digits = str(p)
     path.write_text(digits + "\n")
     return len(digits)
 
 
 def read_prime(path: Path) -> int:
+    """Inverse of write_prime."""
     return int(path.read_text())
 
 
 def write_root(path: Path, manifest: dict) -> int:
-    """Store manifest as a Carmody prime; returns its digit count."""
+    """Write manifest as a decimal Carmody prime of compact JSON; return its digit count."""
     return write_prime(path, carmody_encode(json.dumps(manifest, separators=(",", ":")).encode()))
 
 
 def read_root(path: Path) -> dict:
+    """Inverse of write_root."""
     return json.loads(carmody_decode(read_prime(path)))
 
 
 # ------------------------------------------------------------ listings ----
+# Prime list formats. A record is one prime's bytes in the file.
+# read() ignores an incomplete last record.
 
 
 class HexListing:
-    """One prime per line, lowercase hex: readable, twice the size of binary."""
+    """primes.txt: one lowercase hex prime per line."""
     name, file = "hex", "primes.txt"
 
     @staticmethod
@@ -128,7 +134,7 @@ class HexListing:
 
     @staticmethod
     def read(f):
-        """Yield (prime, record bytes) for each complete record; stop at a torn tail."""
+        """Yield (prime, record) per complete record."""
         for line in f:
             if not line.endswith(b"\n"):
                 return
@@ -136,7 +142,7 @@ class HexListing:
 
 
 class BinListing:
-    """Each prime as an unsigned LEB128 byte length, then its big-endian bytes."""
+    """primes.bin: byte length (unsigned LEB128), then big-endian bytes, per prime."""
     name, file = "bin", "primes.bin"
 
     @staticmethod
@@ -151,13 +157,13 @@ class BinListing:
 
     @staticmethod
     def read(f):
-        """Yield (prime, record bytes) for each complete record; stop at a torn tail."""
+        """Yield (prime, record) per complete record."""
         while True:
             head, n, shift = bytearray(), 0, 0
             while True:
                 b = f.read(1)
                 if not b:
-                    return  # clean EOF before a record, or torn length
+                    return  # EOF, possibly mid-length
                 head += b
                 n |= (b[0] & 0x7F) << shift
                 shift += 7
@@ -165,7 +171,7 @@ class BinListing:
                     break
             body = f.read(n)
             if len(body) < n:
-                return
+                return  # incomplete last record
             yield int.from_bytes(body, "big"), bytes(head) + body
 
 
@@ -173,8 +179,10 @@ LISTINGS = {c.name: c for c in (HexListing, BinListing)}
 
 
 def read_chunks(f, codec, pad_bits: int):
-    """Yield (index, prime, chunk, record bytes) per complete record. Raises
-    ValueError naming the record for a line that is not hex or a prime with no marker."""
+    """Yield (index, prime, chunk, record) per complete record.
+
+    ValueError names a malformed record.
+    """
     i = 0
     try:
         for p, rec in codec.read(f):
@@ -185,7 +193,7 @@ def read_chunks(f, codec, pad_bits: int):
 
 
 class Digest:
-    """The root prime's commitment, accumulated one (chunk, record) at a time."""
+    """Running size, sha256, count and primes_sha256: the manifest's data fields."""
 
     def __init__(self):
         self.data, self.listing = hashlib.sha256(), hashlib.sha256()
@@ -206,6 +214,7 @@ class Digest:
 
 
 def cmd_carmody(a):
+    """carmody: file -> one decimal prime."""
     data = Path(a.input).read_bytes()
     t = time.perf_counter()
     p = carmody_encode(data)
@@ -218,22 +227,22 @@ def cmd_carmody(a):
 
 
 def cmd_uncarmody(a):
+    """uncarmody: decimal prime -> file on stdout."""
     sys.stdout.buffer.write(carmody_decode(read_prime(Path(a.input))))
 
 
 def _ignore_sigint():
-    # Workers ignore Ctrl-C; the parent alone handles it, so the pool never hangs.
+    # Worker initializer: only the parent handles Ctrl-C. Otherwise the pool hangs.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
 def _pool(jobs: int):
+    """Worker pool that ignores Ctrl-C."""
     return Pool(jobs, initializer=_ignore_sigint)
 
 
 def _pipelined(pool, fn, batches, key=None):
-    """Yield (batch, results of fn over each item, or over key(item)) one batch
-    behind submission: workers already have the next batch while the caller
-    handles this one."""
+    """Yield (batch, fn over each item or key(item)), in order. Workers run one batch ahead."""
     pending = None
     for batch in batches:
         submitted = batch, pool.imap(fn, map(key, batch) if key else batch, POOL_CHUNKSIZE)
@@ -245,8 +254,7 @@ def _pipelined(pool, fn, batches, key=None):
 
 
 def _verified(pool, records, window: int):
-    """Pass read_chunks records through, BPSW-checking each prime in pool one
-    window ahead. Raises ValueError at the first composite."""
+    """Pass read_chunks tuples through, BPSW-testing each prime in pool. ValueError on failure."""
     for batch, oks in _pipelined(pool, gmpy2.is_bpsw_prp, batched(records, window),
                                  key=lambda r: r[1]):
         for record, ok in zip(batch, oks):
@@ -256,7 +264,10 @@ def _verified(pool, records, window: int):
 
 
 class _Progress:
-    """Report done/total, rate and ETA at most every 10 s, and at the end."""
+    """Print progress, rate and ETA to stderr every 10 s and at the end.
+
+    start: chunks done before this run.
+    """
 
     def __init__(self, total: int, chunk_size: int, start: int):
         self.total, self.cs, self.start = total, chunk_size, start
@@ -274,9 +285,12 @@ class _Progress:
 
 
 def _resume(listing_path: Path, codec, chunks, pad: int, digest: Digest):
-    """Stream an earlier run's records into digest, checking each decodes to the
-    next input chunk, then cut off any torn record. Raises ValueError naming the
-    first record that does not match."""
+    """Resume an interrupted encode.
+
+    Consume one chunk per existing record into digest, then truncate after the
+    last complete record. ValueError names the first record that doesn't match
+    its chunk.
+    """
     if not listing_path.exists():
         return
     kept_bytes = 0
@@ -290,6 +304,7 @@ def _resume(listing_path: Path, codec, chunks, pad: int, digest: Digest):
 
 
 def cmd_encode(a):
+    """encode: file -> chunk primes, then root prime. Resumes."""
     src, out = Path(a.input), Path(a.output)
     out.mkdir(parents=True, exist_ok=True)
     codec = LISTINGS[a.format]
@@ -298,9 +313,9 @@ def cmd_encode(a):
             sys.exit(f"{out / other.file} exists from a {other.name}-format run; "
                      f"use --format {other.name} or delete it")
     listing_path, root_path = out / codec.file, out / "root.txt"
-    root_path.unlink(missing_ok=True)  # root.txt present <=> run complete
+    root_path.unlink(missing_ok=True)  # root.txt exists only after a finished run
     cs, pad = a.chunk_size, a.pad_bits
-    n = -(-src.stat().st_size // cs)
+    n = -(-src.stat().st_size // cs)  # ceil
     digest = Digest()
 
     t0 = time.perf_counter()
@@ -330,8 +345,7 @@ def cmd_encode(a):
     except KeyboardInterrupt:
         sys.exit(f"\ninterrupted; {listing_path} keeps every finished window, rerun to resume")
 
-    # The root prime encodes a fixed-size header, not a per-chunk list: it commits
-    # to the prime list by hash, so it stays ~500 digits whatever the input size.
+    # Fixed-size manifest: the root prime is ~500 digits for any input size.
     digits = write_root(root_path, {
         "format": "model2primes/1", "listing": codec.name, "chunk_size": cs, "pad_bits": pad,
         **digest.fields()})
@@ -340,6 +354,7 @@ def cmd_encode(a):
 
 
 def cmd_decode(a):
+    """decode: encode output directory -> file."""
     d, out = Path(a.input), Path(a.output)
     root_path = d / "root.txt"
     if not root_path.exists():
@@ -350,8 +365,7 @@ def cmd_decode(a):
         sys.exit(f"{d / codec.file} missing: the root prime names a {codec.name}-format list")
     mismatch = f"{codec.file} does not match the root prime"
 
-    # One pass: decode into a .partial file while hashing, publish only if the
-    # digest matches the root. The .partial never outlives this call.
+    # Write .partial; rename only if every Digest field matches the manifest.
     tmp = out.with_name(out.name + ".partial")
     digest = Digest()
     try:
@@ -380,7 +394,8 @@ def main():
     io.add_argument("input")
     io.add_argument("output")
     jobs = argparse.ArgumentParser(add_help=False)
-    jobs.add_argument("-j", "--jobs", type=int, default=os.cpu_count(), help="worker processes")
+    jobs.add_argument("-j", "--jobs", type=int, default=os.cpu_count(),
+                      help="worker processes (default: all cores)")
 
     s = sub.add_parser("carmody", parents=[io], help="file -> one decimal prime (gzip + pad, Carmody 2001)")
     s.set_defaults(fn=cmd_carmody)
@@ -393,7 +408,8 @@ def main():
                        help="large file -> directory of chunk primes + root prime (streams; resumes if interrupted)")
     s.add_argument("--chunk-size", type=int, default=64,
                    help="bytes per prime (default 64; cost per byte grows ~quadratically with size)")
-    s.add_argument("--pad-bits", type=int, default=PAD_BITS)
+    s.add_argument("--pad-bits", type=int, default=PAD_BITS,
+                   help=f"low bits searched to make each chunk prime (default {PAD_BITS})")
     s.add_argument("--format", choices=sorted(LISTINGS), default="bin",
                    help="prime list: bin (length-prefixed bytes, default) or hex (one per line)")
     s.set_defaults(fn=cmd_encode)

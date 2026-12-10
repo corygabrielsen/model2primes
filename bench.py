@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Measure the single-core cost of turning one random chunk into a prime, by chunk size."""
+"""Single-core time to encode one random chunk as a prime, by chunk size.
+
+Usage: python bench.py [SIZE ...]    default sizes: 16 64 256 1024 bytes
+
+Columns: chunk size, digits, seconds per prime, mean padding c, KiB/s per core.
+Sizes 2048 and up take hours.
+"""
 import os
 import sys
 import time
 
 from model2primes import PAD_BITS, chunk_to_prime, prime_to_chunk
 
-sizes = [int(s) for s in sys.argv[1:]] or [64, 256, 1024, 2048, 4096]
+sizes = [int(s) for s in sys.argv[1:]] or [16, 64, 256, 1024]
 for size in sizes:
     trials = max(1, min(20, 40960 // size))
     t, gap = 0.0, 0
