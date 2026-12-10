@@ -4,10 +4,10 @@ Encode open-weight models as prime numbers, and decode them back bit for bit.
 Works on any file.
 
 ```console
-$ python model2primes.py encode weights.bin out/
+$ model2primes encode weights.bin out/
 4688 primes, 0.8s; root prime: 503 digits -> out/
 
-$ python model2primes.py decode out/ restored.bin
+$ model2primes decode out/ restored.bin
 ok: 300000 bytes, sha256 aabedb3ed05bfa49…
 ```
 
@@ -15,12 +15,14 @@ A scaled-up [illegal prime](#background). Not compression, not encryption.
 
 ## Install
 
-Python 3.12+ and [gmpy2](https://pypi.org/project/gmpy2/).
+```sh
+brew install corygabrielsen/model2primes/model2primes
+```
+
+Or with pip (Python 3.12+; pulls in [gmpy2](https://pypi.org/project/gmpy2/)):
 
 ```sh
-git clone https://github.com/corygabrielsen/model2primes
-cd model2primes
-pip install gmpy2
+pip install git+https://github.com/corygabrielsen/model2primes
 ```
 
 ## Usage
@@ -28,7 +30,7 @@ pip install gmpy2
 ### Encode
 
 ```sh
-python model2primes.py encode model.safetensors out/
+model2primes encode model.safetensors out/
 ```
 
 Output:
@@ -48,8 +50,8 @@ Uses all cores and constant memory. **Resume:** rerun the same command.
 ### Decode
 
 ```sh
-python model2primes.py decode out/ model.safetensors
-python model2primes.py decode --verify out/ model.safetensors   # re-test every prime
+model2primes decode out/ model.safetensors
+model2primes decode --verify out/ model.safetensors   # re-test every prime
 ```
 
 Writes the output only if it matches the root prime; otherwise exits with an
@@ -58,11 +60,11 @@ error.
 ### One prime (small files)
 
 ```console
-$ python model2primes.py carmody hello.txt hello.prime
+$ model2primes carmody hello.txt hello.prime
 94-digit prime (0.00s) -> hello.prime
 $ cat hello.prime
 1028070572892202224962043624809263065475548386736169041352808948927933311696799527552161939809
-$ python model2primes.py uncarmody hello.prime
+$ model2primes uncarmody hello.prime
 Hello, primes!
 ```
 
@@ -128,7 +130,8 @@ See Wikipedia: [Illegal number](https://en.wikipedia.org/wiki/Illegal_number),
 ## Development
 
 ```sh
-pip install pytest && python -m pytest    # tests
+git clone https://github.com/corygabrielsen/model2primes && cd model2primes
+pip install -e . pytest && python -m pytest    # tests
 python bench.py                           # time per prime by chunk size
 ```
 

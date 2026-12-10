@@ -38,6 +38,8 @@ from pathlib import Path
 
 import gmpy2
 
+__version__ = "0.1.0"
+
 PAD_BITS = 32  # low bits searched for a prime
 MARKER = b"\x01"  # chunk prefix; preserves leading zero bytes
 WINDOW_PER_JOB = 64  # chunks per worker per window; encode fsyncs once per window
@@ -222,8 +224,8 @@ def cmd_carmody(a):
     digits = write_prime(Path(a.output), p)
     assert carmody_decode(p) == data
     print(f"{digits}-digit prime ({dt:.2f}s) -> {a.output}", file=sys.stderr)
-    print(f"decode: model2primes.py uncarmody {a.output}, or with only python3 and gunzip "
-          "as shown in README.md", file=sys.stderr)
+    print(f"decode: model2primes uncarmody {a.output}, or with only python3 and gunzip: "
+          "github.com/corygabrielsen/model2primes#one-prime-small-files", file=sys.stderr)
 
 
 def cmd_uncarmody(a):
@@ -389,6 +391,7 @@ def cmd_decode(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = ap.add_subparsers(required=True)
     io = argparse.ArgumentParser(add_help=False)
     io.add_argument("input")

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "model2primes"
+dynamic = ["version"]
+description = "Encode open-weight models as prime numbers, and back. Works on any file."
+readme = "README.md"
+license = "0BSD"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = ["gmpy2"]
+
+[project.urls]
+Homepage = "https://github.com/corygabrielsen/model2primes"
+
+[project.scripts]
+model2primes = "model2primes:main"
+
+[tool.setuptools]
+py-modules = ["model2primes"]
+
+[tool.setuptools.dynamic]
+version = { attr = "model2primes.__version__" }
