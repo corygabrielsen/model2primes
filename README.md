@@ -1,7 +1,7 @@
 # model2primes
 
-Encode any file, such as model weights, as prime numbers. Decode them back to
-the identical file.
+Encode open-weight models as prime numbers, and decode them back bit for bit.
+Works on any file.
 
 ```console
 $ python model2primes.py encode weights.bin out/
